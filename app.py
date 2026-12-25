@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import re
-from datetime import date, datetime
+from datetime import date
 
 import pandas as pd
 import streamlit as st
@@ -19,19 +18,9 @@ def base_config() -> dict:
     return P.load_config()
 
 
-def sheet_date(name: str) -> date | None:
-    m = re.search(r"(\d{1,2})[-./](\d{1,2})[-./](\d{4})", name or "")
-    if not m:
-        return None
-    try:
-        return datetime(int(m[3]), int(m[2]), int(m[1])).date()
-    except ValueError:
-        return None
-
-
 st.title("Manual Request Register – Report Generator")
 st.caption(
-    "Upload the original Manual Request Register (.xlsx). The app keeps the required columns, "
+    "Upload the Production Planning workbook or the Manual Request Register (.xlsx). The app keeps the required columns, "
     "calculates ENV and TAG in Kgs using each machine line's conversion factor (+5%), adds the "
     "four blank Issued columns, and gives you one formatted Excel file."
 )
@@ -87,7 +76,7 @@ except ValueError as exc:
     st.stop()
 
 # ---------------------------------------------------------------- upload
-uploaded = st.file_uploader("1. Upload the Manual Request Register", type=["xlsx"])
+uploaded = st.file_uploader("1. Upload the Production Planning or Manual Request Register file", type=["xlsx"])
 if not uploaded:
     st.info("Waiting for an .xlsx file.")
     st.stop()
@@ -107,21 +96,26 @@ if not valid_sheets:
     found = header[1] if header else {}
     missing = [n for n, _ in P.REQUIRED_COLUMNS if n not in found]
     st.error(
-        "No sheet in this workbook has all the mandatory columns "
+        "No sheet in this workbook is a Production Plan or has all the mandatory register columns "
         f"({', '.join(n for n, _ in P.REQUIRED_COLUMNS)}). "
         f"First sheet is missing: {', '.join(missing) or 'n/a'}."
     )
     st.stop()
+
+# Default to the most recent dated sheet.
+dates = {name: P.sheet_date(wb[name]) for name in valid_sheets}
+latest = max(valid_sheets, key=lambda name: dates[name] or date.min)
 
 col_a, col_b = st.columns([2, 1])
 with col_a:
     sheet = st.selectbox(
         "2. Sheet to process",
         valid_sheets,
-        help="Only sheets that contain all mandatory columns are listed.",
+        index=valid_sheets.index(latest),
+        help="Only sheets in a supported layout are listed. The latest date is selected first.",
     )
 with col_b:
-    report_date = st.date_input("Report date (used for sheet and file name)", value=sheet_date(sheet) or date.today(),
+    report_date = st.date_input("Report date (used for sheet and file name)", value=dates[sheet] or date.today(),
                                 format="DD/MM/YYYY")
 
 if st.button("3. Generate Report", type="primary"):

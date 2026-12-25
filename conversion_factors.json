@@ -17,6 +17,7 @@
   },
   "rules": [
     {"pattern": "^C\\s*-?\\s*250",            "env": "CONSTANTA-250",            "tag": "PERFECTA TAG & PK-45 & Constanta Tag", "note": "C250, C250-A, C250 AF"},
+    {"pattern": "^VARIET(Y|IES)\\s*PACK",     "env": "CONSTANTA-250",            "tag": "PERFECTA TAG & PK-45 & Constanta Tag", "note": "VARIETIES PACK (runs on C250)"},
     {"pattern": "^CONSTANTA.*FAMILY",         "env": "CONSTANTA FAMILY SIZE",    "tag": "PERFECTA TAG & PK-45 & Constanta Tag"},
     {"pattern": "^CONSTANTA.*TAG.*BIG",       "env": null,                       "tag": "Constanta Tag Big"},
     {"pattern": "^CONSTANTA",                 "env": "Constanta Envelope",       "tag": "PERFECTA TAG & PK-45 & Constanta Tag", "note": "CONSTANTA ENV, ENV BT, BT 25, F, G, H, HF, M ..."},

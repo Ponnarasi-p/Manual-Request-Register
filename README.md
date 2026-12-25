@@ -18,12 +18,23 @@ formatted daily issue sheet: **Upload Excel → Generate Report → Download Exc
 Rows whose Work centre isn't recognised, or whose quantity isn't a number, are kept, but the kg
 cell is left blank, highlighted red with a cell note, and listed in the app with the input row number.
 
+## Supported input layouts
+
+**Production Planning (current).** Each machine is a heading row such as `C250 AF(MOHONA)` with its items below.
+- Work centre = text before the bracket; Contractor = text inside it (both names are kept, e.g. `VIJAY/NAWED`).
+- Day Plan Qty = `Req. CFC/ BAG`, ENV = `Env.Req`, TAG = `TAG`. The WIP columns are ignored.
+- Every item is kept, including items with 0 or no ENV/TAG. Day Plan Qty stays blank when there is no CFC quantity.
+- The report date is the first shift date in the headings.
+
+**Manual Request Register (older).** A flat table with one heading row, as described above.
+
 ## Work centre → conversion factor mapping
 
 | Work centre (input) | ENV factor | TAG factor |
 |---|---|---|
 | C250, C250-A, C250 AF | CONSTANTA-250 – 1740 | Constanta Tag – 10780 |
-| CONSTANTA ENV, ENV BT, ENV BT 25, ENV F/G/H/HF/M | Constanta Envelope – 1525 | Constanta Tag – 10780 |
+| VARIETIES PACK | CONSTANTA-250 – 1740 | Constanta Tag – 10780 |
+| CONSTANTA, CONSTANTA TAG, CONSTANTA ENV, ENV BT, ENV BT 25, ENV F/G/H/HF/M | Constanta Envelope – 1525 | Constanta Tag – 10780 |
 | MD20 ENV, MD20 ENV GARANT, MD20 4GM TAG | MD-20 Crimp Envelope – 1700 | MD-20 Tag – 12600 |
 | PERFECTA ENV | Perfecta Envelope – 1520 | Perfecta Tag – 10780 |
 | MAISA ENV | Maisa Envelope – 1410 | Maisa Tag – 9080 |

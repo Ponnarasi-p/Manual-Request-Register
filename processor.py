@@ -8,6 +8,7 @@ import io
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +45,7 @@ OUTPUT_HEADERS = [
 ]
 
 # Widths based on the 23-11-2026 reference sheet, widened slightly for the longer headings.
-COLUMN_WIDTHS = [20, 46, 10, 14, 11, 11, 9, 9, 10, 10, 10, 10]
+COLUMN_WIDTHS = [22, 50, 10, 18, 11, 11, 9, 9, 10, 10, 10, 10]
 TITLE_PREFIX = "MANUAL REQUEST REGISTER"
 
 HEADER_SCAN_ROWS = 15
@@ -193,23 +194,138 @@ def _find_header(ws) -> tuple[int, dict[str, int]] | None:
 
 
 def candidate_sheets(wb) -> list[str]:
-    """Sheets whose header row contains every required column."""
+    """Sheets in either supported layout: production plan, or register with all required columns."""
     out = []
     for ws in wb.worksheets:
+        if _find_plan_header(ws):
+            out.append(ws.title)
+            continue
         header = _find_header(ws)
         if header and len(header[1]) == len(REQUIRED_COLUMNS):
             out.append(ws.title)
     return out
 
 
-def open_workbook(data: bytes):
+def open_workbook(data: bytes, data_only: bool = True):
     try:
-        return load_workbook(io.BytesIO(data), data_only=True, read_only=False)
+        return load_workbook(io.BytesIO(data), data_only=data_only, read_only=False)
     except Exception as exc:  # zipfile.BadZipFile, InvalidFileException, KeyError ...
         raise InputError(
             "This file could not be read as an Excel workbook. Please upload the original "
             "Manual Request Register in .xlsx format."
         ) from exc
+
+
+# ---------------------------------------------------------------- production plan layout
+
+# Headings (normalised) that identify the "Production Plan" layout.
+PLAN_COLUMNS = {
+    "Day Plan Qty": "req cfc bag",
+    "ENV": "env req",
+    "TAG": "tag",
+}
+PLAN_CTN = "req ctn pouch"
+# Text that looks like a product rather than a machine heading: "24/25 DC", "TBGS", "[12 X 8 ...".
+_ITEM_TEXT = re.compile(r"\d+\s*/\s*\d+\s|\bTBGS\b|\[", re.IGNORECASE)
+
+
+def _find_plan_header(ws) -> tuple[int, int, dict[str, int]] | None:
+    """Return (heading row, item column, column map) when the sheet is a production plan."""
+    for r in range(1, min(ws.max_row or 0, HEADER_SCAN_ROWS) + 1):
+        labels: dict[str, int] = {}
+        for c in range(1, (ws.max_column or 0) + 1):
+            key = _norm_header(ws.cell(r, c).value)
+            if key:
+                labels.setdefault(key, c)
+        if all(label in labels for label in PLAN_COLUMNS.values()):
+            cols = {name: labels[label] for name, label in PLAN_COLUMNS.items()}
+            if PLAN_CTN in labels:
+                cols["CTN"] = labels[PLAN_CTN]
+            return r, min(labels.values()), cols
+    return None
+
+
+def _split_machine(text: str) -> tuple[str, str | None]:
+    """'C250 AF(MOHONA)' -> ('C250 AF', 'MOHONA')."""
+    m = re.match(r"^(.*?)\s*\(([^()]*)\)\s*$", text)
+    if not m:
+        return text, None
+    contractor = m[2].strip()
+    # A single letter, as in 'CONSTANTA TAG (D)', is a machine code and not a contractor name.
+    return m[1].strip(), contractor if len(contractor) > 1 else None
+
+
+def _read_plan(ws, formulas_ws, header) -> tuple[list[tuple[int, dict]], list[Issue]]:
+    header_row, item_col, cols = header
+    records: list[tuple[int, dict]] = []
+    issues: list[Issue] = []
+    work_centre: str | None = None
+    contractor: str | None = None
+
+    for r in range(header_row, (ws.max_row or header_row) + 1):
+        text = _clean_text(ws.cell(r, item_col).value)
+        others_blank = all(
+            _clean_text(formulas_ws.cell(r, c).value) == ""
+            for c in range(item_col + 1, (ws.max_column or item_col) + 1)
+        )
+        if r == header_row:  # the first machine shares its row with the column headings
+            work_centre, contractor = _split_machine(text)
+            continue
+        if not text and others_blank:
+            continue
+        if text and others_blank and not _ITEM_TEXT.search(text):
+            work_centre, contractor = _split_machine(text)
+            continue
+        if text.upper() in ("TOTAL", "GRAND TOTAL"):
+            continue
+
+        raw = {"Work centre": work_centre, "Item": text, "Contractor": contractor}
+        for name in PLAN_COLUMNS:
+            raw[name] = ws.cell(r, cols[name]).value
+            if raw[name] is None and formulas_ws.cell(r, cols[name]).data_type == "f":
+                issues.append(
+                    Issue(r, "error", f"{name} has a formula with no saved result. Open the file in Excel, save it and upload again.", text)
+                )
+        # Items planned only in cartons have no CFC quantity: leave Day Plan Qty blank, not 0.
+        if parse_quantity(raw["Day Plan Qty"])[0] == 0 and "CTN" in cols:
+            if parse_quantity(ws.cell(r, cols["CTN"]).value)[0]:
+                raw["Day Plan Qty"] = None
+        records.append((r, raw))
+    return records, issues
+
+
+def _read_register(ws, header) -> list[tuple[int, dict]]:
+    header_row, found = header
+    records = []
+    for r in range(header_row + 1, (ws.max_row or header_row) + 1):
+        raw = {name: ws.cell(r, col).value for name, col in found.items()}
+        if all(_clean_text(v) == "" for v in raw.values()):
+            continue  # completely empty row
+        if _is_total_row(raw):
+            continue  # an existing TOTAL line in the input; we build our own
+        records.append((r, raw))
+    return records
+
+
+def find_date(text: Any) -> date | None:
+    m = re.search(r"(\d{1,2})[-./](\d{1,2})[-./](\d{4})", _clean_text(text))
+    if not m:
+        return None
+    try:
+        return date(int(m[3]), int(m[2]), int(m[1]))
+    except ValueError:
+        return None
+
+
+def sheet_date(ws) -> date | None:
+    """First shift date in a production plan's headings, otherwise the date in the sheet name."""
+    header = _find_plan_header(ws)
+    if header:
+        for c in range(header[1] + 1, (ws.max_column or 0) + 1):
+            found = find_date(ws.cell(header[0], c).value)
+            if found:
+                return found
+    return find_date(ws.title)
 
 
 # ---------------------------------------------------------------- processing
@@ -227,28 +343,27 @@ def process(data: bytes, config: dict | None = None, sheet_name: str | None = No
         raise InputError(f"Sheet '{sheet_name}' was not found in the workbook.")
     ws = wb[sheet_name]
 
-    header = _find_header(ws)
-    found = header[1] if header else {}
-    missing = [name for name, _ in REQUIRED_COLUMNS if name not in found]
-    if missing:
-        raise InputError(
-            f"Sheet '{sheet_name.strip()}' is missing the mandatory column(s): {', '.join(missing)}. "
-            f"Expected headings: {', '.join(n for n, _ in REQUIRED_COLUMNS)}."
-        )
-    header_row = header[0]
+    read_issues: list[Issue] = []
+    plan_header = _find_plan_header(ws)
+    if plan_header:
+        records, read_issues = _read_plan(ws, open_workbook(data, data_only=False)[sheet_name], plan_header)
+    else:
+        header = _find_header(ws)
+        found = header[1] if header else {}
+        missing = [name for name, _ in REQUIRED_COLUMNS if name not in found]
+        if missing:
+            raise InputError(
+                f"Sheet '{sheet_name.strip()}' is missing the mandatory column(s): {', '.join(missing)}. "
+                f"Expected headings: {', '.join(n for n, _ in REQUIRED_COLUMNS)}."
+            )
+        records = _read_register(ws, header)
 
     uplift = float(config.get("uplift_percent", 105)) / 100
     factors = config["factors"]
-    result = Result(sheet_name=sheet_name, rows=[], uplift=uplift)
+    result = Result(sheet_name=sheet_name, rows=[], issues=read_issues, uplift=uplift)
 
-    for r in range(header_row + 1, (ws.max_row or header_row) + 1):
-        raw = {name: ws.cell(r, col).value for name, col in found.items()}
-        if all(_clean_text(v) == "" for v in raw.values()):
-            continue  # completely empty row
+    for r, raw in records:
         item_text = _clean_text(raw["Item"])
-        if _is_total_row(raw):
-            continue  # an existing TOTAL line in the input; we build our own
-
         row = ReportRow(
             source_row=r,
             work_centre=_clean_text(raw["Work centre"]) or None,
@@ -292,6 +407,8 @@ def process(data: bytes, config: dict | None = None, sheet_name: str | None = No
                 result.issues.append(Issue(r, "warning", f"{label} quantity is negative ({_as_number(value)}).", item_text))
 
             factor_name = rule.get(kind) if rule else None
+            if factor_name is None and value == 0:
+                continue  # nothing required, so no factor is needed
             if factor_name is None:
                 if rule is None:
                     reason = f"Work centre '{row.work_centre or '(blank)'}' is not recognised"
@@ -347,7 +464,6 @@ def build_workbook(result: Result, sheet_title: str | None = None, report_date: 
     kg_font = Font(name="Calibri", size=10)
     header_font = Font(name="Calibri", size=10, bold=True)
     center = Alignment(horizontal="center", vertical="center")
-    left = Alignment(horizontal="left", vertical="center")
 
     date_text = report_date or sheet_title or result.sheet_name.strip()
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncols)
@@ -397,8 +513,8 @@ def build_workbook(result: Result, sheet_title: str | None = None, report_date: 
             cell = ws.cell(r, c)
             cell.border = BORDER
             cell.font = kg_font if c in (C_ENV_KG, C_TAG_KG) else base
-            if c in (1, 2):
-                cell.alignment = left
+            if c in (1, 2, 4):  # long machine, item and contractor names wrap
+                cell.alignment = Alignment(horizontal="center" if c == 4 else "left", vertical="center", wrap_text=True)
             elif c >= C_ENV_KG:
                 cell.alignment = Alignment(vertical="center")
             else:
@@ -408,7 +524,8 @@ def build_workbook(result: Result, sheet_title: str | None = None, report_date: 
         ws.cell(r, C_TAG).number_format = PCS_FORMAT
         ws.cell(r, C_ENV_KG).number_format = KG_FORMAT
         ws.cell(r, C_TAG_KG).number_format = KG_FORMAT
-        ws.row_dimensions[r].height = 22
+        two_lines = len(row.item or "") > 48 or len(row.work_centre or "") > 21
+        ws.row_dimensions[r].height = 27 if two_lines else 22
 
     last = first + len(result.rows) - 1
     total = last + 1
