@@ -29,7 +29,7 @@ def test_columns_mapping_and_kg():
     res = P.process(data)
     assert not res.issues
     a, b = res.rows
-    assert a.day_plan_qty == 1000 and a.env == 300000
+    assert a.env == 300000
     assert a.env_kg == pytest.approx(300000 / 1740 * 1.05)
     assert a.tag_kg == pytest.approx(300000 / 10780 * 1.05)
     assert b.env_factor == 1410 and b.tag_factor == 9080
@@ -86,15 +86,16 @@ def test_output_workbook_structure():
     ws = load_workbook(io.BytesIO(P.build_workbook(res, "23-11-2026", "23-11-2026"))).active
     assert ws.title == "23-11-2026"
     assert ws["A1"].value == "MANUAL REQUEST REGISTER - 23-11-2026"
-    assert "A1:L1" in {str(m) for m in ws.merged_cells.ranges}
-    assert [c.value for c in ws[2]] == P.OUTPUT_HEADERS and "Day" not in P.OUTPUT_HEADERS
+    assert "A1:K1" in {str(m) for m in ws.merged_cells.ranges}
+    assert [c.value for c in ws[2]] == P.OUTPUT_HEADERS and len(P.OUTPUT_HEADERS) == 11
+    assert not [h for h in P.OUTPUT_HEADERS if h.startswith("Day")]
     assert ws["A3"].value == "C250"
-    assert ws["G3"].value == "=(E3/1740)*105%"
-    assert ws["H3"].value == "=(F3/10780)*105%"
-    assert ws["H4"].value is None
+    assert ws["F3"].value == "=(D3/1740)*105%"
+    assert ws["G3"].value == "=(E3/10780)*105%"
+    assert ws["G4"].value is None
     for r in (3, 4):
-        assert all(ws.cell(r, c).value is None for c in range(9, 13))
-    assert ws["C5"].value == "TOTAL" and ws["G5"].value == "=SUM(G3:G4)" and ws["I5"].value == "=G5+H5"
+        assert all(ws.cell(r, c).value is None for c in range(8, 12))
+    assert ws["C5"].value == "TOTAL" and ws["F5"].value == "=SUM(F3:F4)" and ws["H5"].value == "=F5+G5"
 
 
 SAMPLE = Path(__file__).resolve().parents[2] / "Manual Request Register Oct26.xlsx"
@@ -141,14 +142,14 @@ def test_plan_layout():
         {"B": "TEZ SMALL PKT [70 X 10 X 24 GM]", "G": 125},
     ]))
     assert not res.issues
-    got = [(r.work_centre, r.contractor, r.day_plan_qty, r.env, r.tag, r.env_factor, r.tag_factor) for r in res.rows]
+    got = [(r.work_centre, r.contractor, r.env, r.tag, r.env_factor, r.tag_factor) for r in res.rows]
     assert got == [
-        ("CONSTANTA", "VIJAY/NAWED", 900, 1012500, 0, 1525, 10780),
-        ("VARIETIES PACK", "MOHONA", None, 60000, 60000, 1740, 10780),
-        ("C250", "PAVITRA", None, 400000, 400000, 1740, 10780),
-        ("C250", "PAVITRA", 0, 0, 0, 1740, 10780),
-        ("CONSTANTA TAG", None, 1200, 0, 600000, 1525, 10780),
-        ("FFS POUCH - 13G- 40G", None, 125, None, None, None, None),
+        ("CONSTANTA", "VIJAY/NAWED", 1012500, 0, 1525, 10780),
+        ("VARIETIES PACK", "MOHONA", 60000, 60000, 1740, 10780),
+        ("C250", "PAVITRA", 400000, 400000, 1740, 10780),
+        ("C250", "PAVITRA", 0, 0, 1740, 10780),
+        ("CONSTANTA TAG", None, 0, 600000, 1525, 10780),
+        ("FFS POUCH - 13G- 40G", None, None, None, None, None),
     ]
 
 

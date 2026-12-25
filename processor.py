@@ -16,6 +16,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.page import PageMargins
 
 CONFIG_PATH = Path(__file__).with_name("conversion_factors.json")
 
@@ -23,7 +24,6 @@ CONFIG_PATH = Path(__file__).with_name("conversion_factors.json")
 REQUIRED_COLUMNS: list[tuple[str, tuple[str, ...]]] = [
     ("Work centre", ("work centre", "work center", "workcentre", "workcenter", "work centre name")),
     ("Item", ("item", "item description", "item name")),
-    ("Day Plan Qty", ("day plan qty", "day plan qty cfc", "day plan quantity", "day plan qty (cfc)")),
     ("Contractor", ("contractor", "contractor name")),
     ("ENV", ("env", "envelope", "env pcs", "env in pcs")),
     ("TAG", ("tag", "tag pcs", "tag in pcs")),
@@ -32,7 +32,6 @@ REQUIRED_COLUMNS: list[tuple[str, tuple[str, ...]]] = [
 OUTPUT_HEADERS = [
     "Work centre",
     "Item",
-    "Day Plan Qty CFC",
     "Contractor",
     "ENV",
     "TAG",
@@ -45,7 +44,7 @@ OUTPUT_HEADERS = [
 ]
 
 # Widths based on the 23-11-2026 reference sheet, widened slightly for the longer headings.
-COLUMN_WIDTHS = [22, 50, 10, 18, 11, 11, 9, 9, 10, 10, 10, 10]
+COLUMN_WIDTHS = [22, 50, 18, 11, 11, 9, 9, 10, 10, 10, 10]
 TITLE_PREFIX = "MANUAL REQUEST REGISTER"
 
 HEADER_SCAN_ROWS = 15
@@ -68,7 +67,6 @@ class ReportRow:
     source_row: int
     work_centre: Any
     item: Any
-    day_plan_qty: Any
     contractor: Any
     env: Any  # number, None, or original text when not numeric
     tag: Any
@@ -220,11 +218,9 @@ def open_workbook(data: bytes, data_only: bool = True):
 
 # Headings (normalised) that identify the "Production Plan" layout.
 PLAN_COLUMNS = {
-    "Day Plan Qty": "req cfc bag",
     "ENV": "env req",
     "TAG": "tag",
 }
-PLAN_CTN = "req ctn pouch"
 # Text that looks like a product rather than a machine heading: "24/25 DC", "TBGS", "[12 X 8 ...".
 _ITEM_TEXT = re.compile(r"\d+\s*/\s*\d+\s|\bTBGS\b|\[", re.IGNORECASE)
 
@@ -238,10 +234,7 @@ def _find_plan_header(ws) -> tuple[int, int, dict[str, int]] | None:
             if key:
                 labels.setdefault(key, c)
         if all(label in labels for label in PLAN_COLUMNS.values()):
-            cols = {name: labels[label] for name, label in PLAN_COLUMNS.items()}
-            if PLAN_CTN in labels:
-                cols["CTN"] = labels[PLAN_CTN]
-            return r, min(labels.values()), cols
+            return r, min(labels.values()), {name: labels[label] for name, label in PLAN_COLUMNS.items()}
     return None
 
 
@@ -286,10 +279,6 @@ def _read_plan(ws, formulas_ws, header) -> tuple[list[tuple[int, dict]], list[Is
                 issues.append(
                     Issue(r, "error", f"{name} has a formula with no saved result. Open the file in Excel, save it and upload again.", text)
                 )
-        # Items planned only in cartons have no CFC quantity: leave Day Plan Qty blank, not 0.
-        if parse_quantity(raw["Day Plan Qty"])[0] == 0 and "CTN" in cols:
-            if parse_quantity(ws.cell(r, cols["CTN"]).value)[0]:
-                raw["Day Plan Qty"] = None
         records.append((r, raw))
     return records, issues
 
@@ -368,7 +357,6 @@ def process(data: bytes, config: dict | None = None, sheet_name: str | None = No
             source_row=r,
             work_centre=_clean_text(raw["Work centre"]) or None,
             item=_clean_text(raw["Item"]) or None,
-            day_plan_qty=None,
             contractor=_clean_text(raw["Contractor"]) or None,
             env=None,
             tag=None,
@@ -378,15 +366,6 @@ def process(data: bytes, config: dict | None = None, sheet_name: str | None = No
             result.issues.append(Issue(r, "warning", "Item name is blank.", item_text))
         if not row.work_centre:
             result.issues.append(Issue(r, "warning", "Work centre is blank.", item_text))
-
-        qty, ok = parse_quantity(raw["Day Plan Qty"])
-        if ok:
-            row.day_plan_qty = _as_number(qty)
-        else:
-            row.day_plan_qty = _clean_text(raw["Day Plan Qty"])
-            result.issues.append(
-                Issue(r, "warning", f"Day Plan Qty '{row.day_plan_qty}' is not a number; copied as text.", item_text)
-            )
 
         rule = match_rule(row.work_centre, config)
         for kind in ("env", "tag"):
@@ -441,7 +420,6 @@ HEADER_FILL = PatternFill("solid", fgColor="D9E1F2")
 FLAG_FILL = PatternFill("solid", fgColor="FFC7CE")
 PCS_FORMAT = '_ * #,##0_ ;_ * \\-#,##0_ ;_ * "-"??_ ;_ @_ '
 KG_FORMAT = "#,##0"
-QTY_FORMAT = "#,##0"
 
 
 def _fmt_factor(factor: float) -> str:
@@ -484,14 +462,14 @@ def build_workbook(result: Result, sheet_title: str | None = None, report_date: 
     ws.row_dimensions[hdr].height = 30
 
     # 1-based column positions in the output
-    C_QTY, C_ENV, C_TAG, C_ENV_KG, C_TAG_KG, C_ISSUED = 3, 5, 6, 7, 8, 9
+    C_CONTRACTOR, C_ENV, C_TAG, C_ENV_KG, C_TAG_KG, C_ISSUED = 3, 4, 5, 6, 7, 8
     L_ENV, L_TAG, L_ENV_KG, L_TAG_KG = (get_column_letter(c) for c in (C_ENV, C_TAG, C_ENV_KG, C_TAG_KG))
 
     uplift_txt = _fmt_uplift(result.uplift)
     first = hdr + 1
     for i, row in enumerate(result.rows):
         r = first + i
-        values = [row.work_centre, row.item, row.day_plan_qty, row.contractor, row.env, row.tag]
+        values = [row.work_centre, row.item, row.contractor, row.env, row.tag]
         for c, v in enumerate(values, start=1):
             ws.cell(r, c, v)
 
@@ -508,18 +486,17 @@ def build_workbook(result: Result, sheet_title: str | None = None, report_date: 
                 if not isinstance(qty, (int, float)) and qty not in (None, ""):
                     ws.cell(r, qty_col).fill = FLAG_FILL
 
-        # Issued quantity columns (I:L) are deliberately left empty.
+        # Issued quantity columns (H:K) are deliberately left empty.
         for c in range(1, ncols + 1):
             cell = ws.cell(r, c)
             cell.border = BORDER
             cell.font = kg_font if c in (C_ENV_KG, C_TAG_KG) else base
-            if c in (1, 2, 4):  # long machine, item and contractor names wrap
-                cell.alignment = Alignment(horizontal="center" if c == 4 else "left", vertical="center", wrap_text=True)
+            if c <= C_CONTRACTOR:  # long machine, item and contractor names wrap
+                cell.alignment = Alignment(horizontal="center" if c == C_CONTRACTOR else "left", vertical="center", wrap_text=True)
             elif c >= C_ENV_KG:
                 cell.alignment = Alignment(vertical="center")
             else:
                 cell.alignment = center
-        ws.cell(r, C_QTY).number_format = QTY_FORMAT
         ws.cell(r, C_ENV).number_format = PCS_FORMAT
         ws.cell(r, C_TAG).number_format = PCS_FORMAT
         ws.cell(r, C_ENV_KG).number_format = KG_FORMAT
@@ -530,14 +507,14 @@ def build_workbook(result: Result, sheet_title: str | None = None, report_date: 
     last = first + len(result.rows) - 1
     total = last + 1
     bold = Font(name="Calibri", size=11, bold=True)
-    ws.merge_cells(start_row=total, start_column=C_QTY, end_row=total, end_column=C_TAG)
-    ws.cell(total, C_QTY, "TOTAL").font = bold
-    ws.cell(total, C_QTY).alignment = center
+    ws.merge_cells(start_row=total, start_column=C_CONTRACTOR, end_row=total, end_column=C_TAG)
+    ws.cell(total, C_CONTRACTOR, "TOTAL").font = bold
+    ws.cell(total, C_CONTRACTOR).alignment = center
     ws.cell(total, C_ENV_KG, f"=SUM({L_ENV_KG}{first}:{L_ENV_KG}{last})")
     ws.cell(total, C_TAG_KG, f"=SUM({L_TAG_KG}{first}:{L_TAG_KG}{last})")
     ws.merge_cells(start_row=total, start_column=C_ISSUED, end_row=total, end_column=ncols)
     ws.cell(total, C_ISSUED, f"={L_ENV_KG}{total}+{L_TAG_KG}{total}")
-    for c in range(C_QTY, ncols + 1):
+    for c in range(C_CONTRACTOR, ncols + 1):
         cell = ws.cell(total, c)
         cell.border = BORDER
         if c >= C_ENV_KG:
@@ -551,7 +528,10 @@ def build_workbook(result: Result, sheet_title: str | None = None, report_date: 
     ws.freeze_panes = ws.cell(first, 1).coordinate
     ws.page_setup.orientation = "landscape"
     ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 0
+    # A normal day's plan prints on one A4 page; longer ones continue on further pages.
+    ws.page_setup.fitToHeight = 1 if len(result.rows) <= 40 else 0
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_margins = PageMargins(left=0.3, right=0.3, top=0.4, bottom=0.4)
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.print_title_rows = f"1:{hdr}"
 

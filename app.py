@@ -39,7 +39,7 @@ with st.expander("Conversion factors (pieces per kg)", expanded=False):
         factor_df,
         disabled=["Machine line / category"],
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
         column_config={"Conversion factor": st.column_config.NumberColumn(min_value=1, step=1, format="%d")},
         key="factor_editor",
     )
@@ -66,7 +66,7 @@ with st.expander("Conversion factors (pieces per kg)", expanded=False):
             ]
         ),
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
 
 try:
@@ -158,7 +158,7 @@ if result.issues:
             [{"Input row": i.row, "Type": i.level.title(), "Item": i.item, "Problem": i.message} for i in result.issues]
         ),
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
 else:
     st.success("All rows processed. Every ENV / TAG quantity was matched to a conversion factor.")
@@ -168,7 +168,6 @@ preview = pd.DataFrame(
         {
             "Work centre": r.work_centre,
             "Item": r.item,
-            "Day Plan Qty CFC": r.day_plan_qty,
             "Contractor": r.contractor,
             "ENV": r.env,
             "TAG": r.tag,
@@ -181,8 +180,8 @@ preview = pd.DataFrame(
     ]
 )
 st.subheader("Preview")
-st.caption("Factors are shown here for checking only; the Excel file has exactly the 12 report columns.")
-st.dataframe(preview, hide_index=True, use_container_width=True)
+st.caption("Factors are shown here for checking only; the Excel file has exactly the 11 report columns.")
+st.dataframe(preview, hide_index=True, width="stretch")
 
 st.download_button(
     "⬇️ Download Excel",

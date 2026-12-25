@@ -5,14 +5,14 @@ formatted daily issue sheet: **Upload Excel → Generate Report → Download Exc
 
 ## What it does
 1. Reads the uploaded `.xlsx` and finds the sheet/header row with the mandatory columns
-   (Work centre, Item, Day Plan Qty, Contractor, ENV, TAG). Day, CTN, BLEND, PROMO, etc. are dropped.
+   (Work centre, Item, Contractor, ENV, TAG). Day, Day Plan Qty, CTN, BLEND, PROMO, etc. are dropped.
    The output starts with a title row "MANUAL REQUEST REGISTER - dd-mm-yyyy" using the report date chosen in the app.
 2. Cleans quantities written as text (e.g. `  6,00,000`) into numbers.
 3. Picks the ENV and TAG conversion factor for each row from its Work centre
    (`conversion_factors.json`) and writes `ENV in Kgs = (ENV / factor) × 105%`,
    `TAG in Kgs = (TAG / factor) × 105%` as Excel formulas.
 4. Adds the four blank columns: Issued Env in Pcs, Issued Env in kgs, Issued Tag in Pcs, Issued Tag in kgs.
-5. Adds the TOTAL row (sum of ENV kg, sum of TAG kg, and the combined total across I:L), as in the reference sheet.
+5. Adds the TOTAL row (sum of ENV kg, sum of TAG kg, and the combined total across H:K), as in the reference sheet.
 6. Produces exactly one `.xlsx` file to download.
 
 Rows whose Work centre isn't recognised, or whose quantity isn't a number, are kept, but the kg
@@ -22,8 +22,9 @@ cell is left blank, highlighted red with a cell note, and listed in the app with
 
 **Production Planning (current).** Each machine is a heading row such as `C250 AF(MOHONA)` with its items below.
 - Work centre = text before the bracket; Contractor = text inside it (both names are kept, e.g. `VIJAY/NAWED`).
-- Day Plan Qty = `Req. CFC/ BAG`, ENV = `Env.Req`, TAG = `TAG`. The WIP columns are ignored.
-- Every item is kept, including items with 0 or no ENV/TAG. Day Plan Qty stays blank when there is no CFC quantity.
+- ENV = `Env.Req`, TAG = `TAG`. The CFC, CTN and WIP columns are ignored.
+- A single letter in the bracket, as in `CONSTANTA TAG (D)`, is not a contractor; Contractor stays blank.
+- Every item is kept, including items with 0 or no ENV/TAG.
 - The report date is the first shift date in the headings.
 
 **Manual Request Register (older).** A flat table with one heading row, as described above.
